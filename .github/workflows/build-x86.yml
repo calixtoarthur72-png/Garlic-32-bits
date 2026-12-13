@@ -1,0 +1,56 @@
+
+name: Build GarlicTransfer x86
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-x86:
+    runs-on: windows-latest
+
+    steps:
+      - name: Baixar arquivos do repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Extrair codigo fonte
+        shell: pwsh
+        run: |
+          Expand-Archive -Path GarlicTransfer-0.4.26-Windows-x86-source.zip -DestinationPath source -Force
+          Set-Location source/GarlicTransfer-0.4.26
+          New-Item -ItemType Directory -Force -Path build/windows-python, build/wheels | Out-Null
+
+      - name: Preparar Python 32 bits
+        shell: pwsh
+        run: |
+          Set-Location source/GarlicTransfer-0.4.26
+          Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip' -OutFile build/python-embed.zip
+          Expand-Archive build/python-embed.zip -DestinationPath build/windows-python -Force
+          python -m pip download --only-binary=:all: --python-version 312 --platform win32 'cryptography==44.0.3' 'psutil>=7.0.0,<8.0.0' --dest build/wheels
+          python -c "import glob,zipfile; [zipfile.ZipFile(w).extractall('build/windows-python') for w in glob.glob('build/wheels/*.whl')]"
+          Add-Content build/windows-python/python312._pth '..'
+          & build/windows-python/python.exe -c "import cffi,cryptography,psutil; from cryptography.hazmat.primitives import cmac; print('Python x86 OK')"
+
+      - name: Compilar instalador
+        shell: pwsh
+        run: |
+          Set-Location source/GarlicTransfer-0.4.26
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci falhou' }
+          npx electron-builder --win --ia32 --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'Compilacao falhou' }
+
+      - name: Disponibilizar instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: GarlicTransfer-Windows-x86
+          path: source/GarlicTransfer-0.4.26/dist/*.exe
