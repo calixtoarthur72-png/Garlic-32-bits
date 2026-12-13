@@ -1,5 +1,5 @@
 
-name: Build GarlicTransfer x86
+name: Build GarlicTransfer Windows 7 x86
 
 on:
   workflow_dispatch:
@@ -9,48 +9,62 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Baixar arquivos do repositorio
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Preparar Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 20
 
-      - name: Preparar Python
+      - name: Setup Python builder
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Extrair codigo fonte
+      - name: Extract source
         shell: pwsh
         run: |
-          Expand-Archive -Path GarlicTransfer-0.4.26-Windows-x86-source.zip -DestinationPath source -Force
-          Set-Location source/GarlicTransfer-0.4.26
-          New-Item -ItemType Directory -Force -Path build/windows-python, build/wheels | Out-Null
+          Expand-Archive GarlicTransfer-0.4.26-Windows-x86-source.zip -DestinationPath source -Force
 
-      - name: Preparar Python 32 bits
+      - name: Configure Electron 22
         shell: pwsh
         run: |
           Set-Location source/GarlicTransfer-0.4.26
-          Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-win32.zip' -OutFile build/python-embed.zip
+          node -e "const fs=require('fs'); const p=require('./package.json'); p.devDependencies.electron='22.3.27'; p.build.win.target=[{target:'nsis',arch:['ia32']}]; fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          npm install --package-lock-only --ignore-scripts
+          if ($LASTEXITCODE -ne 0) { throw 'Lockfile update failed' }
+
+      - name: Prepare Python 32-bit
+        shell: pwsh
+        run: |
+          Set-Location source/GarlicTransfer-0.4.26
+          New-Item -ItemType Directory -Force -Path build/windows-python,build/wheels | Out-Null
+          Invoke-WebRequest 'https://www.python.org/ftp/python/3.8.10/python-3.8.10-embed-win32.zip' -OutFile build/python-embed.zip
           Expand-Archive build/python-embed.zip -DestinationPath build/windows-python -Force
-          python -m pip download --only-binary=:all: --python-version 312 --platform win32 'cryptography==44.0.3' 'psutil>=7.0.0,<8.0.0' --dest build/wheels
+          python -m pip download --only-binary=:all: --python-version 38 --implementation cp --platform win32 --abi cp38 --abi abi3 --abi none 'cryptography==41.0.7' 'psutil==5.9.8' --dest build/wheels
           python -c "import glob,zipfile; [zipfile.ZipFile(w).extractall('build/windows-python') for w in glob.glob('build/wheels/*.whl')]"
-          Add-Content build/windows-python/python312._pth '..'
-          & build/windows-python/python.exe -c "import cffi,cryptography,psutil; from cryptography.hazmat.primitives import cmac; print('Python x86 OK')"
+          Add-Content build/windows-python/python38._pth '..'
+          Copy-Item -Recurse poc build/poc
+          & build/windows-python/python.exe -c "import cffi,cryptography,psutil; from cryptography.hazmat.primitives import cmac; import poc.dt_discovery; print('Python x86 OK')"
+          if ($LASTEXITCODE -ne 0) { throw 'Python x86 check failed' }
 
-      - name: Compilar instalador
+      - name: Install dependencies
         shell: pwsh
         run: |
           Set-Location source/GarlicTransfer-0.4.26
           npm ci
-          if ($LASTEXITCODE -ne 0) { throw 'npm ci falhou' }
-          npx electron-builder --win --ia32 --publish never
-          if ($LASTEXITCODE -ne 0) { throw 'Compilacao falhou' }
+          if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
 
-      - name: Disponibilizar instalador
+      - name: Build installer
+        shell: pwsh
+        run: |
+          Set-Location source/GarlicTransfer-0.4.26
+          npx electron-builder --win --ia32 --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: GarlicTransfer-Windows-x86
+          name: GarlicTransfer-Windows7-x86
           path: source/GarlicTransfer-0.4.26/dist/*.exe
